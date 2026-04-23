@@ -1,0 +1,140 @@
+
+<style>
+  #wrapper { display: flex; flex-direction: column; gap: 10px; padding: 10px 0 0; }
+  #controls { display: flex; gap: 8px; justify-content: center; }
+  #controls button { padding: 7px 24px; border-radius: 8px; border: 0.5px solid var(--color-border-secondary); background: var(--color-background-primary); color: var(--color-text-primary); font-size: 14px; cursor: pointer; }
+  #controls button:hover { background: var(--color-background-secondary); }
+  #controls button:active { transform: scale(0.97); }
+  #scene { position: relative; width: 100%; height: 480px; border-radius: 12px; overflow: hidden; }
+  canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+<div id="wrapper">
+  <div id="controls">
+    <button id="startBtn">Start</button>
+    <button id="stopBtn">Stop</button>
+  </div>
+  <div id="scene">
+    <canvas id="bg"></canvas>
+    <canvas id="snow"></canvas>
+    <canvas id="dc"></canvas>
+  </div>
+</div>
+<script>
+const scene = document.getElementById('scene');
+const bgC = document.getElementById('bg');
+const snowC = document.getElementById('snow');
+const diceC = document.getElementById('dc');
+let running = true;
+let rafId = null;
+
+function resize() {
+  bgC.width = snowC.width = diceC.width = scene.offsetWidth;
+  bgC.height = snowC.height = diceC.height = scene.offsetHeight;
+  drawBg();
+}
+
+const bgCtx = bgC.getContext('2d');
+const sCtx = snowC.getContext('2d');
+const dCtx = diceC.getContext('2d');
+const GROUND_FRAC = 0.72;
+
+function drawBg() {
+  const W = bgC.width, H = bgC.height;
+  const groundY = Math.floor(H * GROUND_FRAC);
+  bgCtx.clearRect(0, 0, W, H);
+  bgCtx.fillStyle = '#b8ddf0';
+  bgCtx.fillRect(0, 0, W, groundY);
+  bgCtx.fillStyle = '#eef6fb';
+  bgCtx.fillRect(0, groundY, W, H - groundY);
+}
+
+resize();
+
+const flakes = Array.from({length: 160}, () => ({
+  x: Math.random() * snowC.width,
+  y: Math.random() * snowC.height * GROUND_FRAC,
+  r: Math.random() * 3 + 0.8,
+  speed: Math.random() * 1.2 + 0.4,
+  drift: (Math.random() - 0.5) * 0.5,
+  opacity: Math.random() * 0.6 + 0.3
+}));
+
+function drawSnow() {
+  sCtx.clearRect(0, 0, snowC.width, snowC.height);
+  const groundY = snowC.height * GROUND_FRAC;
+  flakes.forEach(s => {
+    sCtx.beginPath();
+    sCtx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    sCtx.fillStyle = `rgba(255,255,255,${s.opacity})`;
+    sCtx.fill();
+    if (running) {
+      s.y += s.speed; s.x += s.drift;
+      if (s.y > groundY) { s.y = -4; s.x = Math.random() * snowC.width; }
+      if (s.x > snowC.width + 4) s.x = -4;
+      if (s.x < -4) s.x = snowC.width + 4;
+    }
+  });
+}
+
+const DOT_POSITIONS = {
+  1:[[0,0]], 2:[[-1,-1],[1,1]], 3:[[-1,-1],[0,0],[1,1]],
+  4:[[-1,-1],[1,-1],[-1,1],[1,1]], 5:[[-1,-1],[1,-1],[0,0],[-1,1],[1,1]],
+  6:[[-1,-1],[1,-1],[-1,0],[1,0],[-1,1],[1,1]]
+};
+
+const color = {bg:'#fff8f0', face:'#fffcf8', dot:'#3a2010', border:'#e0c8b0'};
+const die = { x: 200, y: 150, size: 54, vx: 7, vy: 5.5, angle: 0, spin: 0.08, value: 3 };
+
+function drawRoundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x+r,y); ctx.lineTo(x+w-r,y);
+  ctx.quadraticCurveTo(x+w,y,x+w,y+r); ctx.lineTo(x+w,y+h-r);
+  ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h); ctx.lineTo(x+r,y+h);
+  ctx.quadraticCurveTo(x,y+h,x,y+h-r); ctx.lineTo(x,y+r);
+  ctx.quadraticCurveTo(x,y,x+r,y); ctx.closePath();
+}
+
+function drawDie(ctx, d) {
+  const {x,y,size,angle,value} = d, half=size/2;
+  ctx.save(); ctx.translate(x,y); ctx.rotate(angle);
+  ctx.shadowColor='rgba(0,0,0,0.22)'; ctx.shadowBlur=12; ctx.shadowOffsetY=4;
+  drawRoundRect(ctx,-half,-half,size,size,10);
+  ctx.fillStyle=color.bg; ctx.fill();
+  ctx.strokeStyle=color.border; ctx.lineWidth=1.5; ctx.stroke();
+  ctx.shadowColor='transparent'; ctx.shadowBlur=0; ctx.shadowOffsetY=0;
+  const inset=5;
+  drawRoundRect(ctx,-half+inset,-half+inset,size-inset*2,size-inset*2,5);
+  ctx.fillStyle=color.face; ctx.fill();
+  const spacing=size*0.28; ctx.fillStyle=color.dot;
+  DOT_POSITIONS[value].forEach(([dx,dy])=>{
+    ctx.beginPath(); ctx.arc(dx*spacing,dy*spacing,size*0.09,0,Math.PI*2); ctx.fill();
+  });
+  ctx.restore();
+}
+
+function loop() {
+  const W = diceC.width, H = diceC.height;
+  const groundY = H * GROUND_FRAC;
+  drawSnow();
+  dCtx.clearRect(0, 0, W, H);
+
+  if (running) {
+    die.x += die.vx; die.y += die.vy; die.angle += die.spin;
+    const half = die.size / 2;
+    const bump = () => { die.spin=(Math.random()*0.12+0.06)*(Math.random()>0.5?1:-1); die.value=Math.floor(Math.random()*6)+1; };
+    if (die.x - half < 0)       { die.x = half;           die.vx =  Math.abs(die.vx); bump(); }
+    if (die.x + half > W)       { die.x = W - half;       die.vx = -Math.abs(die.vx); bump(); }
+    if (die.y - half < 0)       { die.y = half;           die.vy =  Math.abs(die.vy); bump(); }
+    if (die.y + half > groundY) { die.y = groundY - half; die.vy = -Math.abs(die.vy); bump(); }
+  }
+
+  drawDie(dCtx, die);
+  rafId = requestAnimationFrame(loop);
+}
+
+document.getElementById('startBtn').onclick = () => { if (!running) { running = true; loop(); } };
+document.getElementById('stopBtn').onclick = () => { running = false; };
+
+window.addEventListener('resize', resize);
+loop();
+</script>
